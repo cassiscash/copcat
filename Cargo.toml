@@ -1,6 +1,5 @@
 [package]
 name = "copcat"
-version = "0.1.0"
 edition = "2024"
 license = "MIT"
 description = "Debugs Cassis Order Protocol endpoints: URIs, message streams, hypereffect trees and invoices"
