@@ -55,16 +55,33 @@ impl Summary {
                     .and_then(Value::as_str)
                     .unwrap_or("?")
                     .to_string();
-                let target = n.get("target").and_then(Value::as_object);
-                let (kind, target) = match target.and_then(|t| t.iter().next()) {
-                    Some((k, v)) => (
-                        Some(k.clone()),
-                        Some(v.as_str().map_or_else(|| v.to_string(), str::to_owned)),
+                let network = NetworkId::parse(&id);
+                let (kind, target) = match n.get("target") {
+                    // Since Cassis 0.8 a target is the key itself; before,
+                    // it was tagged with the kind, as `{"PubKey": "…"}`.
+                    Some(Value::String(target)) => (
+                        network
+                            .as_ref()
+                            .ok()
+                            .and_then(target_kind)
+                            .map(str::to_owned),
+                        Some(target.clone()),
                     ),
-                    None => (None, None),
+                    Some(Value::Object(tagged)) => match tagged.iter().next() {
+                        Some((kind, value)) => (
+                            Some(kind.clone()),
+                            Some(
+                                value
+                                    .as_str()
+                                    .map_or_else(|| value.to_string(), str::to_owned),
+                            ),
+                        ),
+                        None => (None, None),
+                    },
+                    _ => (None, None),
                 };
                 Network {
-                    problem: NetworkId::parse(&id).err(),
+                    problem: network.err(),
                     id,
                     kind,
                     target,
@@ -249,6 +266,18 @@ impl Summary {
     }
 }
 
+/// The kind of key a network's target is, as invoices used to tag it.
+fn target_kind(network: &NetworkId) -> Option<&'static str> {
+    Some(match network.kind() {
+        "cashu" | "fedimint" | "arkade" | "bitcoin" => "XOnlyPubKey",
+        "liquid" | "rootstock" | "citrea" => "PubKey",
+        "starknet-wbtc" => "StarknetAddress",
+        "solana-wbtc" => "Ed25519PubKey",
+        "lightning" => "LightningInvoice",
+        _ => return None,
+    })
+}
+
 fn quote(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_default()
 }
@@ -346,7 +375,7 @@ mod tests {
             "expires_at": now() + 900,
             "networks": [{
                 "network": "cashu::mint.example.com",
-                "target": {"XOnlyPubKey": "17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917"},
+                "target": "17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
             }],
             "description": "Pepperoni + chili",
             "metadata": null,

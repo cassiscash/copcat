@@ -654,8 +654,8 @@ dependencies = [
 
 [[package]]
 name = "cassis-core"
-version = "0.1.0"
-source = "git+https://github.com/andunieee/cassis?rev=6f8ba1ea1a71b0d4566b41f55407e355c9db7c26#6f8ba1ea1a71b0d4566b41f55407e355c9db7c26"
+version = "0.0.0"
+source = "git+https://github.com/andunieee/cassis?tag=v0.8.0#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1180,7 +1180,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 3.0.10",
+ "syn 1.0.109",
 ]
 
 [[package]]
@@ -1978,9 +1978,9 @@ dependencies = [
 
 [[package]]
 name = "hypereffect"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "612c20ff6ff82b06426891d305ccd6808581bd740cc99583efeee7d2cdf80ec4"
+checksum = "3f97b771643f2aabb0d19b45dc3d8a20eac4ad970abbe0e6b739461c612ed74d"
 dependencies = [
  "cel",
  "serde",
