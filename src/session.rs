@@ -10,6 +10,7 @@ use crate::link::{self, Event, Link};
 use crate::page::Page;
 use crate::transcript::Dir;
 use crate::uri::CopUri;
+use hypereffect::client::PickedFile;
 use hypereffect::signals::{merge_patch, strip_local_map};
 use hypereffect::{Action, LineBuffer, Map, RendererMessage, Value, json};
 use std::collections::VecDeque;
@@ -317,6 +318,23 @@ impl Session {
             }
             None => false,
         }
+    }
+
+    /// Picks `files` in the `file` control `id`, as a user would in a
+    /// renderer: sends their content, writes the bound signal and sends the
+    /// action of `onChange`, if it has one. Returns whether anything was
+    /// sent.
+    pub fn pick_files(&mut self, id: &str, files: Vec<PickedFile>) -> bool {
+        let lines = self.page.client.pick_files(id, files);
+        for url in self.page.client.take_opens() {
+            self.note(format!("{id}.onChange asks to open {url}"));
+        }
+        self.report();
+        let sent = !lines.is_empty();
+        for l in lines {
+            self.send(l);
+        }
+        sent
     }
 
     /// Answers an `invoicerequest` with an invoice.

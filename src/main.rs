@@ -312,7 +312,11 @@ Examples:
   copcat run <refund-uri> -e \"
     const r = waitInvoiceRequest();
     print(r.amount, r.networks);
-    sendInvoice($(cat my-invoice.json))\""
+    sendInvoice($(cat my-invoice.json))\"
+  copcat run <uri> -e '
+    const receipt = upload(\"receipt.pdf\");
+    action(\"expense\", null, {expense: {receipt: [receipt]}})'
+  copcat run <uri> -e 'pick(\"receipt\", \"receipt.pdf\"); press(\"save\")'"
     };
 }
 
@@ -340,6 +344,12 @@ The script runs once the server has sent its first page and gone quiet. Its help
   input(id, value)                    edits a control: writes its signal, runs onChange
   trigger(id, event)                  runs any handler, such as trigger(id, \"onSubmit\")
   write(path, value)                  writes a signal without sending anything
+  pick(id, files)                     picks files in a file control, as a user would:
+                                      sends their content, writes its signal, runs
+                                      onChange; returns the file objects it now holds
+  upload(file)                        sends a file's content without a control and
+                                      returns its file object {id, name, type, size},
+                                      to put in an action's signals or payload
   sleep(ms)                           waits, taking in what the server sends
   settle(ms = 300, max?)              waits until the server is quiet for `ms`
   invoice(), invoices()               the invoice to pay (the latest) and all of them:
@@ -356,8 +366,13 @@ The script runs once the server has sent its first page and gone quiet. Its help
 
 Each message reaches wait() already applied, so the other helpers show the state
 right after it. Waits throw after their timeout (--timeout by default) or if the flow
-ends, and an uncaught exception fails the run. There is no file access: pass data in
-with -e, e.g. -e \"const inv = $(cat inv.json); sendInvoice(inv)\".
+ends, and an uncaught exception fails the run.
+
+A file is a path (relative to the working directory), {path, name?, type?},
+or content made up in the script: {name, type?, text} or {name, type?,
+base64}. pick() takes one file or an array; an empty array clears the
+control. Pass other data in with -e, e.g. -e \"const inv = $(cat inv.json);
+sendInvoice(inv)\".
 
 ",
     run_examples!()
@@ -1192,6 +1207,7 @@ fn run_cmd(
         timeout: Duration::from_millis(timeout),
         style: g.style(),
         settle,
+        uploads: 0,
     };
     script::run(host, &src, path.as_deref())
 }

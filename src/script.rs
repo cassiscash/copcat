@@ -14,6 +14,8 @@
 //! press("pay");
 //! const inv = waitInvoice();
 //! print(inv.summary.amount_msat, inv.memo);
+//! const receipt = upload("receipt.pdf");
+//! action("expense", null, {expense: {receipt: [receipt]}});
 //! ```
 
 use crate::invoice::Summary;
@@ -24,9 +26,10 @@ use boa_engine::object::ObjectInitializer;
 use boa_engine::{
     Context, JsArgs, JsError, JsResult, JsValue, NativeFunction, Source, js_error, js_string,
 };
-use hypereffect::client::Resolved;
+use hypereffect::client::{PickedFile, Resolved};
+use hypereffect::file::decode_base64;
 use hypereffect::message::parse_line;
-use hypereffect::{Value, json, serde_json};
+use hypereffect::{Component, FileChunk, FileInfo, Value, json, serde_json};
 use std::cell::RefCell;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -40,6 +43,8 @@ pub struct Host {
     /// How long the server must be quiet after the script, so that the
     /// last actions it fired are answered.
     pub settle: Duration,
+    /// How many files `upload` has sent, for their ids.
+    pub uploads: u64,
 }
 
 thread_local! {
@@ -100,6 +105,8 @@ fn install(ctx: &mut Context, uri: &str, token: &str) -> JsResult<()> {
         ("press", 1, press),
         ("input", 2, input),
         ("write", 2, write),
+        ("pick", 2, pick),
+        ("upload", 1, upload),
         ("sleep", 1, sleep),
         ("settle", 2, settle),
         ("invoice", 0, invoice),
@@ -491,6 +498,131 @@ fn write(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> 
     let value = from_js(args.get_or_undefined(1), ctx)?.unwrap_or(Value::Null);
     with(|h| h.session.page.client.write(&path, value));
     Ok(JsValue::undefined())
+}
+
+/// The media type of a file, from its extension, or `""` if unknown.
+fn mime_type(p: &Path) -> &'static str {
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "txt" | "log" => "text/plain",
+        "md" => "text/markdown",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "json" => "application/json",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "mp3" => "audio/mpeg",
+        "mp4" => "video/mp4",
+        "wasm" => "application/wasm",
+        _ => "",
+    }
+}
+
+/// A file as scripts give it: a path, or `{path, name?, type?}`, or
+/// `{name, type?, text}` or `{name, type?, base64}` for content made up in
+/// the script. Paths are relative to the working directory.
+fn file_arg(v: &Value) -> JsResult<PickedFile> {
+    let (path, o) = match v {
+        Value::String(p) => (Some(p.as_str()), None),
+        Value::Object(o) => (o.get("path").and_then(Value::as_str), Some(o)),
+        _ => return Err(js_error!(TypeError: "a file is a path or an object")),
+    };
+    let get = |k: &str| o.and_then(|o| o.get(k)).and_then(Value::as_str);
+    let (data, name, mime) = if let Some(path) = path {
+        let p = Path::new(path);
+        let data = std::fs::read(p).map_err(|e| js_error!(Error: "cannot read {}: {}", path, e))?;
+        let name = p
+            .file_name()
+            .map_or(path.to_string(), |n| n.to_string_lossy().into_owned());
+        (data, name, mime_type(p))
+    } else if let Some(text) = get("text") {
+        (text.as_bytes().to_vec(), String::new(), "text/plain")
+    } else if let Some(b) = get("base64") {
+        let data = decode_base64(b).ok_or_else(|| js_error!(TypeError: "invalid base64"))?;
+        (data, String::new(), "")
+    } else {
+        return Err(js_error!(TypeError: "a file needs a path, text or base64"));
+    };
+    let name = get("name").map_or(name, str::to_string);
+    if name.is_empty() {
+        return Err(js_error!(TypeError: "a file made up in the script needs a name"));
+    }
+    Ok(PickedFile {
+        name,
+        mime: get("type").unwrap_or(mime).to_string(),
+        data,
+    })
+}
+
+/// The files argument at `i`: one file as [`file_arg`] or an array of them.
+fn files_arg(args: &[JsValue], i: usize, ctx: &mut Context) -> JsResult<Vec<PickedFile>> {
+    match from_js(args.get_or_undefined(i), ctx)? {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(a)) => a.iter().map(file_arg).collect(),
+        Some(v) => Ok(vec![file_arg(&v)?]),
+    }
+}
+
+/// `pick(id, files)`: picks files in a `file` control, as a user would:
+/// sends their content, writes the bound signal and runs `onChange`.
+/// `files` is one file or an array (none clears the control). Returns the
+/// file objects the bound signal holds.
+fn pick(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let id = string_arg(args, 0, "element id", ctx)?;
+    let files = files_arg(args, 1, ctx)?;
+    let any = !files.is_empty();
+    let picked = with(|h| {
+        match h.session.page.client.get(&id) {
+            None => return Err(js_error!(Error: "no element {}", id)),
+            Some(r) if r.component != Component::File => {
+                let kind = r.component.name();
+                return Err(js_error!(Error: "element {} is a {}, not a file", id, kind));
+            }
+            Some(_) => {}
+        }
+        // Picked files always send their content, unless the control is
+        // hidden or disabled.
+        if !h.session.pick_files(&id, files) && any {
+            return Err(js_error!(Error: "element {} is hidden or disabled", id));
+        }
+        let picked = match h.session.page.client.attr(&id, "bind") {
+            Some(Value::String(path)) => h.session.page.client.value(&path).cloned(),
+            _ => None,
+        };
+        Ok(picked.unwrap_or(Value::Array(Vec::new())))
+    })?;
+    to_js(&picked, ctx)
+}
+
+/// `upload(file)`: sends a file's content, without any control, and returns
+/// its file object `{id, name, type, size}`, to put in the signals or
+/// payload of an action, as a bound `file` control would.
+fn upload(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let v = from_js(args.get_or_undefined(0), ctx)?
+        .ok_or_else(|| js_error!(TypeError: "missing file"))?;
+    let f = file_arg(&v)?;
+    let info = with(|h| {
+        h.uploads += 1;
+        let info = FileInfo {
+            id: format!("u{}", h.uploads),
+            name: f.name,
+            mime: f.mime,
+            size: f.data.len() as u64,
+        };
+        for chunk in FileChunk::split(&info.id, &f.data) {
+            h.session.send(chunk.to_line());
+        }
+        info
+    });
+    to_js(&serde_json::to_value(info).unwrap_or_default(), ctx)
 }
 
 /// `sleep(ms)`: waits, taking in what the server sends meanwhile.
