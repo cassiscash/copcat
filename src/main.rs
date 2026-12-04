@@ -39,10 +39,13 @@ use std::time::{Duration, Instant};
 use style::Style;
 use uri::CopUri;
 
+/// The git tag this build came from, set by `build.rs`.
+const VERSION: &str = env!("COPCAT_VERSION");
+
 #[derive(Parser)]
 #[command(
     name = "copcat",
-    version,
+    version = VERSION,
     about = "Debugs Cassis Order Protocol endpoints: URIs, message streams, hypereffect trees and invoices",
     long_about = "Debugs Cassis Order Protocol (COP) endpoints: URIs, message streams, \
         hypereffect trees and Cassis invoices.\n\n\
